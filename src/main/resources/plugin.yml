@@ -1,0 +1,24 @@
+name: PlayRewards
+version: '${version}'
+main: cz.mmartis.playrewards.PlayRewardsPlugin
+api-version: '26.3'
+author: mmartis
+description: Active playtime tracking with AFK detection, playtime milestones, a daily reward streak and PlaceholderAPI placeholders.
+softdepend: [PlaceholderAPI]
+
+permissions:
+  playrewards.playtime:
+    description: Your own playtime (/playtime).
+    default: true
+  playrewards.playtime.others:
+    description: Another player's playtime, also offline (/playtime <player>).
+    default: op
+  playrewards.top:
+    description: The playtime top list (/playtime top).
+    default: true
+  playrewards.daily:
+    description: The daily reward menu (/daily).
+    default: true
+  playrewards.admin:
+    description: Set or reset a player's data and reload the configuration (/playrewards).
+    default: op

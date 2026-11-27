@@ -1,0 +1,58 @@
+# PlayRewards messages in MiniMessage format: https://docs.advntr.dev/minimessage/format
+# <prefix> works in every message. Other placeholders are listed next to each message.
+# A message missing here uses the default text.
+
+prefix: "<dark_aqua>[PlayRewards]</dark_aqua> "
+
+players-only: "<prefix><red>Only players can use this."
+reload-success: "<prefix><green>Configuration reloaded."
+# <error>
+reload-failed: "<prefix><red>Reload failed, nothing was changed: <error>"
+not-loaded: "<prefix><red>Your data is still loading. Try again in a moment."
+
+# <time>, <hours>
+playtime-self: "<prefix>Your playtime: <aqua><time></aqua>"
+# <player>, <time>, <hours>
+playtime-other: "<prefix><white><player></white> has played <aqua><time></aqua>"
+# <player>
+player-unknown: "<prefix><red><player> has never played here."
+lookup-failed: "<prefix><red>Could not read the database. Try again later."
+top-header: "<prefix><gold>Top playtime"
+# <rank>, <player>, <time>
+top-line: "<gray><rank>.</gray> <white><player></white> <aqua><time></aqua>"
+top-empty: "<prefix><gray>Nobody is on the list yet."
+
+# <time> (the milestone's playtime)
+milestone-reached: "<prefix><green>You have played <time>! Here is your reward."
+
+# <day>
+daily-claimed: "<prefix><green>Daily reward claimed: day <day> of 7."
+daily-already: "<prefix><gray>You already claimed today's reward. Come back tomorrow!"
+daily-failed: "<prefix><red>Could not claim the reward. Try again later."
+
+# <player>, <time>
+set-done: "<prefix>Playtime of <white><player></white> set to <aqua><time></aqua>."
+# <player>
+reset-done: "<prefix>Playtime, daily streak and milestones of <white><player></white> were reset."
+# <error>
+admin-failed: "<prefix><red>Database error: <error>"
+# <input>
+time-invalid: "<prefix><red>Invalid time '<input>'. Use for example 10h, 30m or 1h30m."
+
+# /daily menu. <day> is the streak day (1 to 7), <reward> its description from config.yml.
+gui-title: "Daily reward"
+gui-claimed-name: "<green>Day <day>"
+gui-claimed-lore:
+  - "<reward>"
+  - ""
+  - "<green>Claimed"
+gui-available-name: "<gold><bold>Day <day>"
+gui-available-lore:
+  - "<reward>"
+  - ""
+  - "<yellow>Click to claim!"
+gui-locked-name: "<gray>Day <day>"
+gui-locked-lore:
+  - "<reward>"
+  - ""
+  - "<dark_gray>Not yet"

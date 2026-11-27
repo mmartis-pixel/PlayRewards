@@ -1,0 +1,72 @@
+# PlayRewards configuration. /playrewards reload applies changes, except "storage", which needs a restart.
+# Times are a number with a unit (d, h, m, s), combined without spaces: 30m, 10h, 1h30m, 2d.
+
+storage:
+  # sqlite: one file (data.db) in this folder, nothing to set up.
+  # (MySQL is planned for a later version.)
+  type: sqlite
+
+# How often playtime is written to the database. If the server crashes, at most this much playtime is lost.
+# Playtime is also written when a player leaves and when the server stops.
+save-interval: 5m
+
+afk:
+  # A player who does not move, turn, chat or use a command for this long is AFK.
+  timeout: 5m
+  # true: AFK time counts as playtime too.
+  count-afk: false
+
+# Time zone of the daily reward: a new day starts at midnight in this zone. Empty = the server's time zone.
+# Zone names: https://en.wikipedia.org/wiki/List_of_tz_database_time_zones (Europe/Prague, America/New_York, ...)
+timezone: "Europe/Prague"
+
+# How often /playtime top and the top placeholders reload offline players from the database.
+# Online players are always shown live (updated every 5 seconds).
+top-refresh: 5m
+
+# Rewards for total playtime. Each milestone is given once per player. It is remembered by its name
+# (first-hour, ...), so changing "after" later never gives it twice; renaming it makes it a new milestone.
+# commands: run from the console, %player% is the player's name.
+milestones:
+  first-hour:
+    after: 1h
+    commands:
+      - "minecraft:give %player% minecraft:diamond 1"
+  ten-hours:
+    after: 10h
+    commands:
+      - "minecraft:give %player% minecraft:diamond 10"
+
+# Daily reward (/daily), once per calendar day. Claiming on consecutive days raises the streak from day 1
+# to day 7, then it starts at day 1 again. Missing a day also starts again at day 1.
+# description: what the /daily menu shows for the day (MiniMessage).
+# commands: run from the console, %player% is the player's name.
+daily-rewards:
+  1:
+    description: "<gray>8 bread"
+    commands:
+      - "minecraft:give %player% minecraft:bread 8"
+  2:
+    description: "<gray>16 torches"
+    commands:
+      - "minecraft:give %player% minecraft:torch 16"
+  3:
+    description: "<gray>8 iron ingots"
+    commands:
+      - "minecraft:give %player% minecraft:iron_ingot 8"
+  4:
+    description: "<gray>4 golden apples"
+    commands:
+      - "minecraft:give %player% minecraft:golden_apple 4"
+  5:
+    description: "<gray>16 experience bottles"
+    commands:
+      - "minecraft:give %player% minecraft:experience_bottle 16"
+  6:
+    description: "<gray>4 gold ingots"
+    commands:
+      - "minecraft:give %player% minecraft:gold_ingot 4"
+  7:
+    description: "<aqua>3 diamonds"
+    commands:
+      - "minecraft:give %player% minecraft:diamond 3"
