@@ -90,4 +90,4 @@ Repeating milestones, admin `add`/`remove`, clicks as activity, import from othe
 Found a bug? [Open an issue](../../issues). Need a custom plugin? Contact me through my GitHub profile.
 
 ## Licence
-MIT. See `LICENSE`. Includes [HikariCP](https://github.com/brettwooldridge/HikariCP) (Apache License 2.0).
+MIT. See `LICENSE`. The jar includes [HikariCP](https://github.com/brettwooldridge/HikariCP) under the Apache License 2.0; its licence text is in `src/main/resources/META-INF/licenses/HikariCP-LICENSE.txt` and in the jar under `META-INF/licenses/`.
