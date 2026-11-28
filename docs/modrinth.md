@@ -2,7 +2,7 @@
 
 Copy the parts below into the Modrinth project form.
 
-**Name:** PlayRewards (working name: check on Modrinth that it is free before publishing)
+**Name:** PlayRewards (slug `playrewards`, free on 2026-11-28)
 **Summary (max 256 chars):** Active playtime for Paper with AFK detection, rewards for playtime milestones, a 7-day daily reward streak in a menu, a live top list and PlaceholderAPI. SQLite or MySQL, all queries off the main thread.
 **Categories:** Management, Utility
 **Environment:** Server only
