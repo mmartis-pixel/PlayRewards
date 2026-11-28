@@ -32,6 +32,7 @@ class PluginConfigTest {
             PluginConfig config = parse(new String(in.readAllBytes(), StandardCharsets.UTF_8));
             assertEquals(List.of(), warnings);
             assertEquals("sqlite", config.storageType());
+            assertEquals(PluginConfig.Mysql.DEFAULT, config.mysql());
             assertEquals(Duration.ofMinutes(5), config.saveInterval());
             assertEquals(Duration.ofMinutes(5), config.afkTimeout());
             assertFalse(config.countAfk());
@@ -79,6 +80,29 @@ class PluginConfigTest {
         assertEquals(List.of("early", "late"), config.milestones().stream().map(PluginConfig.Milestone::id).toList());
         assertEquals(List.of(), config.milestones().getFirst().commands());
         assertEquals(3, warnings.stream().filter(w -> w.startsWith("milestones.")).count(), warnings.toString());
+    }
+
+    @Test
+    void mysqlSettingsWithDefaults() throws InvalidConfigurationException {
+        PluginConfig config = parse("""
+                storage:
+                  type: MySQL
+                  mysql:
+                    host: db.example.net
+                    database: survival
+                    password: secret
+                """);
+        assertEquals("mysql", config.storageType());
+        assertEquals(new PluginConfig.Mysql("db.example.net", 3306, "survival", "root", "secret"), config.mysql());
+        assertEquals("jdbc:mysql://db.example.net:3306/survival", config.mysql().url());
+        assertFalse(config.mysql().toString().contains("secret"), "the password must never reach a log");
+        assertEquals(PluginConfig.Mysql.DEFAULT, parse("").mysql());
+    }
+
+    @Test
+    void invalidMysqlPortWarns() throws InvalidConfigurationException {
+        assertEquals(3306, parse("storage: {mysql: {port: 99999}}").mysql().port());
+        assertEquals(1, warnings.stream().filter(w -> w.startsWith("storage.mysql.port")).count(), warnings.toString());
     }
 
     @Test

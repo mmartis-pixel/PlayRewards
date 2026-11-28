@@ -540,6 +540,14 @@ class PlayRewardsPluginTest {
     }
 
     @Test
+    void unreachableMysqlDisablesThePlugin() throws IOException { // edge 6 with MySQL
+        useConfig("storage:\n  type: mysql\n  mysql: {host: 127.0.0.1, port: 1}\n");
+        server.getPluginManager().disablePlugin(plugin);
+        server.getPluginManager().enablePlugin(plugin);
+        assertFalse(plugin.isEnabled());
+    }
+
+    @Test
     void unsupportedStorageTypeDisablesThePlugin() throws IOException {
         useConfig("storage:\n  type: postgres\n");
         server.getPluginManager().disablePlugin(plugin);

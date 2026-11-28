@@ -13,11 +13,13 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.logging.Logger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -38,6 +40,9 @@ public abstract class StorageContractTest {
     /** A new storage on the same database each call (like a second server on one MySQL). */
     protected abstract Storage open() throws SQLException;
 
+    /** Runs SQL on the test database through a connection of its own. */
+    protected abstract void execute(String sql) throws SQLException;
+
     @BeforeEach
     void openStorage() throws SQLException {
         storage = open();
@@ -45,7 +50,9 @@ public abstract class StorageContractTest {
 
     @AfterEach
     void closeAll() {
-        storage.close();
+        if (storage != null) { // null when open() skipped the test
+            storage.close();
+        }
         extra.forEach(Storage::close);
     }
 
@@ -179,6 +186,17 @@ public abstract class StorageContractTest {
         storage.close();
         storage = open();
         assertEquals(100, load(alice, "Alice").playtime());
+    }
+
+    @Test
+    void failedWriteIsKeptAndRetriedBeforeTheNextQuery() throws SQLException { // edge 6: database errors at runtime
+        load(alice, "Alice");
+        execute("ALTER TABLE players RENAME TO players_away");
+        CompletionException failed = assertThrows(CompletionException.class, () -> storage.addPlaytime(alice, 10).join());
+        assertTrue(failed.getCause() instanceof SQLException);
+        execute("ALTER TABLE players_away RENAME TO players");
+        storage.addPlaytime(alice, 5).join();
+        assertEquals(15, load(alice, "Alice").playtime());
     }
 
     @Test

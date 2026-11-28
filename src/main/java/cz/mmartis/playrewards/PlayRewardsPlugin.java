@@ -102,19 +102,20 @@ public class PlayRewardsPlugin extends JavaPlugin implements Listener {
             getLogger().severe("Could not load " + error + ". Using the defaults until /playrewards reload succeeds.");
         }
 
-        if (!config.storageType().equals("sqlite")) {
-            getLogger().severe("storage.type '" + config.storageType()
-                    + "' is not supported by this version (only sqlite). PlayRewards is disabled.");
-            getServer().getPluginManager().disablePlugin(this);
-            return;
-        }
         try {
-            storage = Storage.sqlite(new File(getDataFolder(), "data.db").toPath(), getLogger());
+            storage = switch (config.storageType()) {
+                case "sqlite" -> Storage.sqlite(new File(getDataFolder(), "data.db").toPath(), getLogger());
+                case "mysql" -> Storage.mysql(config.mysql().url(), config.mysql().username(), config.mysql().password(),
+                        getLogger());
+                default -> throw new SQLException("storage.type '" + config.storageType()
+                        + "' is not supported (use sqlite or mysql)");
+            };
         } catch (SQLException e) {
             getLogger().severe("Could not open the database: " + e.getMessage() + ". PlayRewards is disabled.");
             getServer().getPluginManager().disablePlugin(this);
             return;
         }
+        getLogger().info(config.storageType().equals("mysql") ? "Storage: MySQL " + config.mysql() : "Storage: SQLite data.db");
 
         getServer().getPluginManager().registerEvents(this, this);
         PlayRewardsCommand command = new PlayRewardsCommand(this);

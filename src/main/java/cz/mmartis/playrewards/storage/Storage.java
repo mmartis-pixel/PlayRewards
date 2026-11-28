@@ -1,5 +1,8 @@
 package cz.mmartis.playrewards.storage;
 
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
+
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -63,10 +66,28 @@ public final class Storage {
                 PRIMARY KEY (uuid, milestone_id))"""));
 
     private static final long CLOSE_WAIT_SECONDS = 10;
+    private static final long MYSQL_CONNECT_TIMEOUT_MS = 5000;
 
     @FunctionalInterface
     private interface Query<T> {
         T run(Connection connection) throws SQLException;
+    }
+
+    /** Where the connection for one query comes from: SQLite's single connection, or the MySQL pool. */
+    private interface Source {
+        Connection borrow() throws SQLException;
+
+        /** Gives the connection back after the query; never throws. */
+        void giveBack(Connection connection);
+
+        void close() throws SQLException;
+    }
+
+    /** Thrown into the futures of calls made after {@link #close()}. */
+    private static final class ClosedException extends SQLException {
+        ClosedException() {
+            super("storage is closed");
+        }
     }
 
     private final Dialect dialect;
@@ -78,8 +99,8 @@ public final class Storage {
     });
 
     // storage thread only (and close() once that thread has ended)
-    private Connection connection;
-    /** Playtime increments whose write failed, retried before every following query. */
+    private Source source;
+    /** Playtime increments not written yet: kept here until a write succeeds, retried before every query. */
     private final Map<UUID, Long> unsaved = new LinkedHashMap<>();
 
     private Storage(Dialect dialect, Logger logger) {
@@ -93,18 +114,102 @@ public final class Storage {
      * @throws SQLException with a message an admin can act on
      */
     public static Storage sqlite(Path file, Logger logger) throws SQLException {
-        Storage storage = new Storage(Dialect.SQLITE, logger);
+        return open(Dialect.SQLITE, logger, () -> {
+            try {
+                Class.forName("org.sqlite.JDBC"); // the driver is bundled with Paper; loading registers it
+            } catch (ClassNotFoundException e) {
+                throw new SQLException("SQLite driver not found", e);
+            }
+            Connection connection = DriverManager.getConnection("jdbc:sqlite:" + file.toAbsolutePath());
+            try (Statement statement = connection.createStatement()) {
+                statement.execute("PRAGMA busy_timeout = 5000"); // wait for another connection's write
+            } catch (SQLException e) {
+                connection.close();
+                throw e;
+            }
+            return new Source() { // one connection for everything: SQLite allows one writer anyway
+                @Override
+                public Connection borrow() {
+                    return connection;
+                }
+
+                @Override
+                public void giveBack(Connection c) {
+                }
+
+                @Override
+                public void close() throws SQLException {
+                    connection.close();
+                }
+            };
+        });
+    }
+
+    /**
+     * Connects to MySQL through a small HikariCP pool and brings the schema up to date. Blocks until done (at most a
+     * few seconds when the server does not answer), for onEnable. The password never appears in a message.
+     *
+     * @param url jdbc:mysql://host:port/database
+     * @throws SQLException with a message an admin can act on
+     */
+    public static Storage mysql(String url, String username, String password, Logger logger) throws SQLException {
+        return open(Dialect.MYSQL, logger, () -> {
+            HikariConfig config = new HikariConfig();
+            config.setPoolName("PlayRewards");
+            config.setDriverClassName("com.mysql.cj.jdbc.Driver"); // bundled with Paper
+            config.setJdbcUrl(url);
+            config.setUsername(username);
+            config.setPassword(password);
+            config.setMaximumPoolSize(2); // one storage thread; the second covers a connection being replaced
+            config.setConnectionTimeout(MYSQL_CONNECT_TIMEOUT_MS); // a dead server fails a query, not the queue for 30 s
+            HikariDataSource pool;
+            try {
+                pool = new HikariDataSource(config); // connects once now: a wrong address fails here
+            } catch (RuntimeException e) {
+                Throwable cause = e.getCause() != null ? e.getCause() : e;
+                throw new SQLException("Could not connect to MySQL at " + url.replaceFirst("^jdbc:mysql://", "")
+                        + " as " + username + " (check storage.mysql in config.yml): " + cause.getMessage(), e);
+            }
+            return new Source() {
+                @Override
+                public Connection borrow() throws SQLException {
+                    return pool.getConnection();
+                }
+
+                @Override
+                public void giveBack(Connection c) {
+                    try {
+                        c.close(); // back into the pool
+                    } catch (SQLException ignored) {
+                        // the pool replaces a broken connection by itself
+                    }
+                }
+
+                @Override
+                public void close() {
+                    pool.close();
+                }
+            };
+        });
+    }
+
+    @FunctionalInterface
+    private interface Opener {
+        Source open() throws SQLException;
+    }
+
+    private static Storage open(Dialect dialect, Logger logger, Opener opener) throws SQLException {
+        Storage storage = new Storage(dialect, logger);
         try {
             CompletableFuture.runAsync(() -> {
                 try {
-                    Class.forName("org.sqlite.JDBC"); // the driver is bundled with Paper; loading registers it
-                    storage.connection = DriverManager.getConnection("jdbc:sqlite:" + file.toAbsolutePath());
-                    try (Statement statement = storage.connection.createStatement()) {
-                        statement.execute("PRAGMA busy_timeout = 5000"); // wait for another connection's write
+                    storage.source = opener.open();
+                    Connection c = storage.source.borrow();
+                    try {
+                        storage.migrate(c);
+                    } finally {
+                        storage.source.giveBack(c);
                     }
-                    storage.migrate();
-                } catch (ClassNotFoundException e) {
-                    throw new CompletionException(new SQLException("SQLite driver not found", e));
                 } catch (SQLException e) {
                     throw new CompletionException(e);
                 }
@@ -147,20 +252,26 @@ public final class Storage {
         });
     }
 
-    /** Adds to the stored playtime. A failed write is kept and retried before the next query (and at close). */
+    /**
+     * Adds to the stored playtime. The time is kept in memory first, so a failed write, or a database that does not
+     * answer at all, loses nothing: it is retried before the next query (and at close).
+     */
     public CompletableFuture<Void> addPlaytime(UUID uuid, long seconds) {
-        return submit(c -> {
-            if (seconds == 0) {
-                return null;
-            }
-            try {
-                addNow(c, uuid, seconds);
-            } catch (SQLException e) {
-                unsaved.merge(uuid, seconds, Long::sum);
-                logger.warning("Could not save " + seconds + " s of playtime for " + uuid + ", will retry: " + e.getMessage());
-                throw e;
+        if (seconds == 0) {
+            return this.<Void>submit(c -> null);
+        }
+        return this.<Void>submit(() -> unsaved.merge(uuid, seconds, Long::sum), c -> {
+            SQLException failed = retryUnsaved(c); // the queue's retry ran just before; this reports its outcome
+            if (failed != null) {
+                throw failed;
             }
             return null;
+        }).whenComplete((ignored, error) -> {
+            Throwable cause = error instanceof CompletionException ? error.getCause() : error;
+            if (cause != null && !(cause instanceof ClosedException)) {
+                logger.warning("Could not save " + seconds + " s of playtime for " + uuid + ", will retry: "
+                        + cause.getMessage());
+            }
         });
     }
 
@@ -246,17 +357,26 @@ public final class Storage {
             logger.severe("Database queries still running after " + CLOSE_WAIT_SECONDS + " s at shutdown: the rest is dropped.");
             executor.shutdownNow();
         }
-        if (connection == null) {
+        if (source == null) {
             return;
         }
-        if (finished) { // the storage thread has ended, so this thread may use the connection
-            retryUnsaved(connection);
+        if (finished && !unsaved.isEmpty()) { // the storage thread has ended, so this thread may use the source
+            try {
+                Connection c = source.borrow();
+                try {
+                    retryUnsaved(c);
+                } finally {
+                    source.giveBack(c);
+                }
+            } catch (SQLException e) {
+                // reported just below
+            }
         }
         if (!unsaved.isEmpty()) {
             logger.severe("Database unavailable: playtime not saved (seconds by player UUID): " + unsaved);
         }
         try {
-            connection.close();
+            source.close();
         } catch (SQLException e) {
             logger.warning("Could not close the database: " + e.getMessage());
         }
@@ -265,32 +385,46 @@ public final class Storage {
     // --- plumbing ---
 
     private <T> CompletableFuture<T> submit(Query<T> query) {
+        return submit(() -> { }, query);
+    }
+
+    /** @param before runs on the storage thread first, even when no connection can be had */
+    private <T> CompletableFuture<T> submit(Runnable before, Query<T> query) {
         CompletableFuture<T> result = new CompletableFuture<>();
         try {
             executor.execute(() -> {
-                retryUnsaved(connection);
+                before.run();
+                Connection c = null;
                 try {
-                    result.complete(query.run(connection));
+                    c = source.borrow();
+                    retryUnsaved(c);
+                    result.complete(query.run(c));
                 } catch (SQLException | RuntimeException e) {
                     result.completeExceptionally(e);
+                } finally {
+                    if (c != null) {
+                        source.giveBack(c);
+                    }
                 }
             });
         } catch (RejectedExecutionException e) {
-            result.completeExceptionally(new SQLException("storage is closed"));
+            result.completeExceptionally(new ClosedException());
         }
         return result;
     }
 
-    private void retryUnsaved(Connection c) {
+    /** @return the error that stopped the retry, or null when nothing is left unsaved */
+    private SQLException retryUnsaved(Connection c) {
         for (Iterator<Map.Entry<UUID, Long>> it = unsaved.entrySet().iterator(); it.hasNext(); ) {
             Map.Entry<UUID, Long> entry = it.next();
             try {
                 addNow(c, entry.getKey(), entry.getValue());
                 it.remove();
             } catch (SQLException e) {
-                return; // still failing: keep everything for the next query
+                return e; // still failing: keep everything for the next query
             }
         }
+        return null;
     }
 
     private static void addNow(Connection c, UUID uuid, long seconds) throws SQLException {
@@ -334,9 +468,10 @@ public final class Storage {
         }
     }
 
-    private void migrate() throws SQLException {
+    private void migrate(Connection connection) throws SQLException {
         try (Statement statement = connection.createStatement()) {
-            statement.executeUpdate("CREATE TABLE IF NOT EXISTS schema_version (version INT NOT NULL)");
+            // primary key: some MySQL hosts refuse tables without one (sql_require_primary_key)
+            statement.executeUpdate("CREATE TABLE IF NOT EXISTS schema_version (version INT NOT NULL PRIMARY KEY)");
             int version;
             try (ResultSet row = statement.executeQuery("SELECT MAX(version) FROM schema_version")) {
                 row.next();

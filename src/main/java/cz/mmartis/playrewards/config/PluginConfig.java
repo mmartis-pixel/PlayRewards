@@ -14,9 +14,24 @@ import java.util.Locale;
 import java.util.function.Consumer;
 
 /** config.yml, checked. Invalid values are reported through {@code warn} and replaced by the default. */
-public record PluginConfig(String storageType, Duration saveInterval, Duration afkTimeout, boolean countAfk,
-                           ZoneId timezone, Duration topRefresh, List<Milestone> milestones,
+public record PluginConfig(String storageType, Mysql mysql, Duration saveInterval, Duration afkTimeout,
+                           boolean countAfk, ZoneId timezone, Duration topRefresh, List<Milestone> milestones,
                            List<DailyReward> dailyRewards) {
+
+    /** storage.mysql; toString leaves the password out, so the record can be logged. */
+    public record Mysql(String host, int port, String database, String username, String password) {
+
+        public static final Mysql DEFAULT = new Mysql("localhost", 3306, "playrewards", "root", "");
+
+        public String url() {
+            return "jdbc:mysql://" + host + ":" + port + "/" + database;
+        }
+
+        @Override
+        public String toString() {
+            return username + "@" + host + ":" + port + "/" + database;
+        }
+    }
 
     /** @param id the name it is stored under (max 64 characters) */
     public record Milestone(String id, Duration after, List<String> commands) {
@@ -29,13 +44,14 @@ public record PluginConfig(String storageType, Duration saveInterval, Duration a
     private static final Duration FIVE_MINUTES = Duration.ofMinutes(5);
     private static final int MAX_ID_LENGTH = 64;
 
-    public static final PluginConfig DEFAULT = new PluginConfig("sqlite", FIVE_MINUTES, FIVE_MINUTES, false,
+    public static final PluginConfig DEFAULT = new PluginConfig("sqlite", Mysql.DEFAULT, FIVE_MINUTES, FIVE_MINUTES, false,
             ZoneId.systemDefault(), FIVE_MINUTES, List.of(),
             Collections.nCopies(DailyStreak.DAYS, new DailyReward("", List.of())));
 
     public static PluginConfig parse(ConfigurationSection root, Consumer<String> warn) {
         String storage = root.getString("storage.type", "sqlite").trim().toLowerCase(Locale.ROOT);
         return new PluginConfig(storage,
+                mysql(root, warn),
                 duration(root, "save-interval", warn),
                 duration(root, "afk.timeout", warn),
                 root.getBoolean("afk.count-afk", false),
@@ -43,6 +59,19 @@ public record PluginConfig(String storageType, Duration saveInterval, Duration a
                 duration(root, "top-refresh", warn),
                 milestones(root.getConfigurationSection("milestones"), warn),
                 dailyRewards(root.getConfigurationSection("daily-rewards"), warn));
+    }
+
+    private static Mysql mysql(ConfigurationSection root, Consumer<String> warn) {
+        Mysql def = Mysql.DEFAULT;
+        int port = root.getInt("storage.mysql.port", def.port());
+        if (port < 1 || port > 65535) {
+            warn.accept("storage.mysql.port: '" + port + "' is not a port number, using " + def.port());
+            port = def.port();
+        }
+        return new Mysql(root.getString("storage.mysql.host", def.host()).trim(), port,
+                root.getString("storage.mysql.database", def.database()).trim(),
+                root.getString("storage.mysql.username", def.username()),
+                root.getString("storage.mysql.password", def.password()));
     }
 
     private static Duration duration(ConfigurationSection root, String path, Consumer<String> warn) {

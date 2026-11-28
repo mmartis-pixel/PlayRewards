@@ -3,8 +3,17 @@
 
 storage:
   # sqlite: one file (data.db) in this folder, nothing to set up.
-  # (MySQL is planned for a later version.)
+  # mysql: a MySQL server (settings below). The tables are created on the first start.
+  #   Sharing one database between several servers is experimental, not tested on a live network.
+  # Data is not copied when you switch between them.
   type: sqlite
+  mysql:
+    host: localhost
+    port: 3306
+    # The database must exist; the user needs CREATE, ALTER, SELECT, INSERT, UPDATE and DELETE on it.
+    database: playrewards
+    username: root
+    password: ""
 
 # How often playtime is written to the database. If the server crashes, at most this much playtime is lost.
 # Playtime is also written when a player leaves and when the server stops.
