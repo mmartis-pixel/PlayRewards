@@ -278,7 +278,7 @@ public class PlayRewardsPlugin extends JavaPlugin implements Listener {
             }
             session.loading = null;
             if (error != null) {
-                getLogger().warning("Could not load the data of " + session.name + " (" + error.getMessage()
+                storageWarning("Could not load the data of " + session.name + " (" + error.getMessage()
                         + "). Their playtime is not counted until it loads; retried every save-interval.");
                 return;
             }
@@ -298,6 +298,14 @@ public class PlayRewardsPlugin extends JavaPlugin implements Listener {
         if (session.unsaved > 0) {
             storage.addPlaytime(session.uuid, session.unsaved);
             session.unsaved = 0;
+        }
+    }
+
+    /** A background database error; quiet while the storage has already reported an outage. */
+    private void storageWarning(String message) {
+        Storage current = storage;
+        if (current == null || !current.unavailable()) {
+            getLogger().warning(message);
         }
     }
 
@@ -344,7 +352,7 @@ public class PlayRewardsPlugin extends JavaPlugin implements Listener {
     private void refreshTop() {
         then(storage.top(TOP_SIZE), (entries, error) -> {
             if (error != null) {
-                getLogger().warning("Could not refresh the top list: " + error.getMessage());
+                storageWarning("Could not refresh the top list: " + error.getMessage());
             } else {
                 storedTop = entries;
                 top = merge(entries, sessions.values());
@@ -409,7 +417,7 @@ public class PlayRewardsPlugin extends JavaPlugin implements Listener {
             then(storage.claimMilestone(session.uuid, milestone.id(), clock.instant()), (claimed, error) -> {
                 if (error != null) {
                     session.milestones.remove(milestone.id()); // tried again on a later sample
-                    getLogger().warning("Could not save milestone '" + milestone.id() + "' of " + session.name
+                    storageWarning("Could not save milestone '" + milestone.id() + "' of " + session.name
                             + ": " + error.getMessage());
                 } else if (claimed) {
                     runRewards(milestone.commands(), session.name);

@@ -19,6 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -74,11 +75,15 @@ public final class Storage {
     }
 
     /** Where the connection for one query comes from: SQLite's single connection, or the MySQL pool. */
-    private interface Source {
+    interface Source {
         Connection borrow() throws SQLException;
 
         /** Gives the connection back after the query; never throws. */
         void giveBack(Connection connection);
+
+        /** During an outage: whether the database answers again, checked without the pool (which warns loudly). */
+        default void probe() throws SQLException {
+        }
 
         void close() throws SQLException;
     }
@@ -100,6 +105,14 @@ public final class Storage {
 
     // storage thread only (and close() once that thread has ended)
     private Source source;
+    /** No connection could be had: reported once, the next successful connection reports the end. */
+    private volatile boolean unavailable;
+    /** During an outage the database is asked at most this often; queries in between fail at once. */
+    volatile long probeIntervalNanos = TimeUnit.SECONDS.toNanos(10);
+    private long lastAttempt;
+    private long lastReport;
+    private static final long OUTAGE_REMINDER_NANOS = TimeUnit.MINUTES.toNanos(5);
+    private String outage;
     /** Playtime increments not written yet: kept here until a write succeeds, retried before every query. */
     private final Map<UUID, Long> unsaved = new LinkedHashMap<>();
 
@@ -161,6 +174,8 @@ public final class Storage {
             config.setUsername(username);
             config.setPassword(password);
             config.setMaximumPoolSize(2); // one storage thread; the second covers a connection being replaced
+            // no idle connections kept ready: while MySQL is down the pool does not retry (and warn) every minute
+            config.setMinimumIdle(0);
             config.setConnectionTimeout(MYSQL_CONNECT_TIMEOUT_MS); // a dead server fails a query, not the queue for 30 s
             HikariDataSource pool;
             try {
@@ -186,6 +201,15 @@ public final class Storage {
                 }
 
                 @Override
+                public void probe() throws SQLException {
+                    Properties login = new Properties();
+                    login.setProperty("user", username);
+                    login.setProperty("password", password);
+                    login.setProperty("connectTimeout", String.valueOf(MYSQL_CONNECT_TIMEOUT_MS));
+                    DriverManager.getConnection(url, login).close();
+                }
+
+                @Override
                 public void close() {
                     pool.close();
                 }
@@ -194,11 +218,11 @@ public final class Storage {
     }
 
     @FunctionalInterface
-    private interface Opener {
+    interface Opener {
         Source open() throws SQLException;
     }
 
-    private static Storage open(Dialect dialect, Logger logger, Opener opener) throws SQLException {
+    static Storage open(Dialect dialect, Logger logger, Opener opener) throws SQLException {
         Storage storage = new Storage(dialect, logger);
         try {
             CompletableFuture.runAsync(() -> {
@@ -268,7 +292,7 @@ public final class Storage {
             return null;
         }).whenComplete((ignored, error) -> {
             Throwable cause = error instanceof CompletionException ? error.getCause() : error;
-            if (cause != null && !(cause instanceof ClosedException)) {
+            if (cause != null && !(cause instanceof ClosedException) && !unavailable) { // an outage is reported once
                 logger.warning("Could not save " + seconds + " s of playtime for " + uuid + ", will retry: "
                         + cause.getMessage());
             }
@@ -396,7 +420,7 @@ public final class Storage {
                 before.run();
                 Connection c = null;
                 try {
-                    c = source.borrow();
+                    c = borrow();
                     retryUnsaved(c);
                     result.complete(query.run(c));
                 } catch (SQLException | RuntimeException e) {
@@ -411,6 +435,47 @@ public final class Storage {
             result.completeExceptionally(new ClosedException());
         }
         return result;
+    }
+
+    /** True while the database cannot be reached; callers then keep quiet about their own failures. */
+    public boolean unavailable() {
+        return unavailable;
+    }
+
+    /** A connection from the source; reports the start and the end of an outage once each. Storage thread. */
+    private Connection borrow() throws SQLException {
+        if (unavailable && System.nanoTime() - lastAttempt < probeIntervalNanos) {
+            throw new SQLException("the database cannot be reached: " + outage);
+        }
+        Connection c;
+        try {
+            if (unavailable) {
+                source.probe();
+            }
+            c = source.borrow();
+        } catch (SQLException e) {
+            lastAttempt = System.nanoTime();
+            if (unavailable) {
+                if (lastAttempt - lastReport >= OUTAGE_REMINDER_NANOS) { // quiet, but never silent for long
+                    lastReport = lastAttempt;
+                    logger.warning("The database still cannot be reached (" + e.getMessage()
+                            + "). Playtime is kept in memory.");
+                }
+            } else {
+                outage = e.getMessage();
+                lastReport = lastAttempt;
+                unavailable = true;
+                logger.warning("The database cannot be reached (" + e.getMessage() + "). Playtime is kept in memory"
+                        + " and saved when it is back; players who join meanwhile are counted once it is back."
+                        + " Retrying quietly, with a reminder every 5 minutes.");
+            }
+            throw e;
+        }
+        if (unavailable) {
+            unavailable = false;
+            logger.info("The database is reachable again; the playtime kept in memory is being saved.");
+        }
+        return c;
     }
 
     /** @return the error that stopped the retry, or null when nothing is left unsaved */
