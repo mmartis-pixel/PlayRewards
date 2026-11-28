@@ -540,6 +540,22 @@ class PlayRewardsPluginTest {
     }
 
     @Test
+    void rewardClaimedRightBeforeShutdownIsStillGiven() {
+        alice.performCommand("daily");
+        click(alice, 1); // the database records the claim; the server stops before the main thread hears back
+        server.getPluginManager().disablePlugin(plugin);
+        assertEquals(List.of("Alice day1"), rewards);
+    }
+
+    @Test
+    void brokenFileAtStartupDisablesThePlugin() throws IOException { // never fall back to SQLite while MySQL is set
+        server.getPluginManager().disablePlugin(plugin);
+        Files.writeString(new File(plugin.getDataFolder(), "config.yml").toPath(), "storage: [broken\n");
+        server.getPluginManager().enablePlugin(plugin);
+        assertFalse(plugin.isEnabled());
+    }
+
+    @Test
     void unreachableMysqlDisablesThePlugin() throws IOException { // edge 6 with MySQL
         useConfig("storage:\n  type: mysql\n  mysql: {host: 127.0.0.1, port: 1}\n");
         server.getPluginManager().disablePlugin(plugin);

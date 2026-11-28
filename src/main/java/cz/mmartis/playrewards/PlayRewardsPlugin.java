@@ -22,6 +22,7 @@ import org.bukkit.event.player.AsyncPlayerPreLoginEvent;
 import org.bukkit.event.player.PlayerCommandPreprocessEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.plugin.IllegalPluginAccessException;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.File;
@@ -41,7 +42,9 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.Queue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -80,6 +83,8 @@ public class PlayRewardsPlugin extends JavaPlugin implements Listener {
     private final Map<UUID, Session> sessions = new ConcurrentHashMap<>();
     private final Map<UUID, Preload> preloads = new ConcurrentHashMap<>();
     private final Map<UUID, View> views = new ConcurrentHashMap<>();
+    /** Database answers waiting for the main thread, see {@link #then}. */
+    private final Queue<Runnable> callbacks = new ConcurrentLinkedQueue<>();
     /** The database's top list; main thread. */
     private List<Storage.TopEntry> storedTop = List.of();
     /** storedTop with the live playtime of online players, rebuilt every sample; read on any thread. */
@@ -99,7 +104,10 @@ public class PlayRewardsPlugin extends JavaPlugin implements Listener {
         messages = new Messages(bundledMessages);
         String error = reloadFiles();
         if (error != null) {
-            getLogger().severe("Could not load " + error + ". Using the defaults until /playrewards reload succeeds.");
+            // not the defaults: they would switch a MySQL server to a local SQLite file and split its data
+            getLogger().severe("Could not load " + error + ". Fix the file and restart; PlayRewards is disabled.");
+            getServer().getPluginManager().disablePlugin(this);
+            return;
         }
 
         try {
@@ -163,6 +171,7 @@ public class PlayRewardsPlugin extends JavaPlugin implements Listener {
         views.clear();
         storage.close(); // waits for the queued saves
         storage = null;
+        runCallbacks(); // answers that came in while stopping, e.g. a daily reward claimed just before
     }
 
     // --- state for commands and placeholders ---
@@ -205,16 +214,34 @@ public class PlayRewardsPlugin extends JavaPlugin implements Listener {
         lastTopRefresh = lastFlush;
     }
 
-    /** Runs the callback on the main thread when the future completes (right away if already done there). */
+    /**
+     * Runs the callback on the main thread when the future completes (right away if already done there).
+     * Callbacks wait in a queue of their own, not only in the scheduler, so the ones that arrive while the server
+     * stops still run in onDisable: a reward the database already recorded as claimed is never dropped.
+     */
     <T> void then(CompletableFuture<T> future, BiConsumer<T, Throwable> callback) {
         future.whenComplete((value, error) -> {
             Throwable cause = error instanceof CompletionException ? error.getCause() : error;
             if (getServer().isPrimaryThread()) {
                 callback.accept(value, cause);
-            } else if (isEnabled()) {
-                getServer().getScheduler().runTask(this, () -> callback.accept(value, cause));
+                return;
+            }
+            callbacks.add(() -> callback.accept(value, cause));
+            if (isEnabled()) {
+                try {
+                    getServer().getScheduler().runTask(this, this::runCallbacks);
+                } catch (IllegalPluginAccessException disabledMeanwhile) {
+                    // onDisable runs the queue
+                }
             }
         });
+    }
+
+    /** Main thread. */
+    private void runCallbacks() {
+        for (Runnable callback = callbacks.poll(); callback != null; callback = callbacks.poll()) {
+            callback.run();
+        }
     }
 
     // --- player data lifecycle ---

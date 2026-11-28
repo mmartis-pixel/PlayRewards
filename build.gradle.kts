@@ -1,6 +1,7 @@
 plugins {
     java
     id("xyz.jpenilla.run-paper") version "3.1.0"
+    id("com.gradleup.shadow") version "9.6.1"
 }
 
 group = "cz.mmartis"
@@ -29,10 +30,11 @@ dependencies {
     testImplementation("org.xerial:sqlite-jdbc:3.49.1.0")
     testImplementation("com.mysql:mysql-connector-j:9.2.0")
 
-    // The server downloads HikariCP through `libraries:` in plugin.yml; keep both versions the same.
-    val hikari = "com.zaxxer:HikariCP:7.1.0"
-    compileOnly(hikari)
-    testImplementation(hikari)
+    // Bundled into the jar (shadowJar, relocated), so a server without internet access still loads the plugin.
+    // slf4j comes with Paper.
+    implementation("com.zaxxer:HikariCP:7.1.0") {
+        exclude(group = "org.slf4j")
+    }
 
     testImplementation("org.mockbukkit.mockbukkit:mockbukkit-v26.3:4.120.0")
     testImplementation(platform("org.junit:junit-bom:5.13.4"))
@@ -52,6 +54,16 @@ tasks {
     }
     test {
         useJUnitPlatform()
+    }
+    shadowJar {
+        archiveClassifier = "" // the one jar to install: PlayRewards-<version>.jar
+        relocate("com.zaxxer.hikari", "cz.mmartis.playrewards.libs.hikari") // no clash with other plugins' copies
+    }
+    jar {
+        enabled = false // the plain jar would lack HikariCP
+    }
+    build {
+        dependsOn(shadowJar)
     }
     runServer {
         minecraftVersion(mcVersion)
