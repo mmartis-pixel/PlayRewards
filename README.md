@@ -2,8 +2,7 @@
 
 Active playtime tracking for Paper servers, with AFK detection, rewards for playtime milestones, a 7-day daily reward streak in a menu, a top list and PlaceholderAPI placeholders. Data in SQLite (no setup) or MySQL.
 
-<!-- TODO before release: record docs/demo.gif (/daily menu, claim day 1, /playtime, under 15 s) and uncomment the next line -->
-<!-- ![demo](docs/demo.gif) -->
+![demo](docs/demo.gif)
 
 ## Features
 - Counts only active time: a player who does not move, turn, chat or use a command for 5 minutes (configurable) is AFK, and AFK time is not counted.
