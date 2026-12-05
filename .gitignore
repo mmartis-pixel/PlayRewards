@@ -12,3 +12,7 @@ bin/
 # JVM crash dumps
 hs_err_pid*
 replay_pid*
+
+# Local working notes (not published)
+CLAUDE.md
+SPEC.md
